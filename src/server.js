@@ -3,6 +3,7 @@ const express = require('express');
 const cors    = require('cors');
 const path    = require('path');
 const browser = require('./browser');
+const system  = require('./system');
 
 const ChatGPTAdapter    = require('./adapters/chatgpt');
 const GeminiAdapter     = require('./adapters/gemini');
@@ -135,6 +136,78 @@ app.get('/api/session/status', (req, res) => {
     status[name] = { ready: adapter.ready, requiresBrowser: adapter.requiresBrowser !== false };
   }
   res.json(status);
+});
+
+// ── System routes ─────────────────────────────────────────────────────────────
+
+app.get('/api/system/status', async (req, res) => {
+  try { res.json(await system.getStatus()); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/system/processes', async (req, res) => {
+  try { res.json(await system.listProcesses()); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/system/kill', async (req, res) => {
+  const { pid } = req.body;
+  try { res.json(system.killProcess(pid)); }
+  catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+app.post('/api/system/exec', async (req, res) => {
+  const { cmd, cwd, timeout } = req.body;
+  if (!cmd || typeof cmd !== 'string') return res.status(400).json({ error: 'cmd required' });
+  try {
+    const result = await system.runCommand(cmd, cwd, timeout);
+    console.log(`[exec] ${cmd.slice(0, 80)}`);
+    res.json(result);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/system/ls', async (req, res) => {
+  try { res.json(await system.listFiles(req.query.path)); }
+  catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+app.post('/api/system/mkdir', async (req, res) => {
+  const { path: dirPath } = req.body;
+  if (!dirPath) return res.status(400).json({ error: 'path required' });
+  try { res.json(await system.makeDir(dirPath)); }
+  catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+// ── AI Agent route ─────────────────────────────────────────────────────────────
+
+app.post('/api/agent/run', async (req, res) => {
+  const { instruction, model = 'duckduckgo', cwd } = req.body;
+  if (!instruction) return res.status(400).json({ error: 'instruction required' });
+
+  const adapter = ADAPTERS[model];
+  if (!adapter?.ready) return res.status(503).json({ error: `Model "${model}" not ready` });
+
+  const prompt =
+    `You are a macOS terminal agent. The user wants you to do a system task.\n` +
+    `Respond with:\n` +
+    `1. One sentence explaining what you will do.\n` +
+    `2. A single bash command (or small script) in a \`\`\`bash code block.\n` +
+    `Do not add anything after the code block.\n\n` +
+    `Current directory: ${cwd || require('os').homedir()}\n` +
+    `User task: ${instruction}`;
+
+  try {
+    const aiResponse = await adapter.sendMessage(prompt);
+    const extractedCmd = system.extractBashCommand(aiResponse);
+    let execution = null;
+    if (extractedCmd) {
+      console.log(`[agent] running: ${extractedCmd.slice(0, 100)}`);
+      execution = await system.runCommand(extractedCmd, cwd);
+    }
+    res.json({ instruction, model, aiResponse, extractedCmd, execution });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
 });
 
 // Serve UI after all API routes

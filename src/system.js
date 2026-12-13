@@ -106,9 +106,14 @@ function killProcess(pid) {
 
 // ── Run shell command ─────────────────────────────────────────────────────────
 
-function runCommand(cmd, cwd, timeoutMs = 15000) {
+function runCommand(cmd, cwd, timeoutMs = 15000, sudoPass) {
+  let finalCmd = cmd;
+  if (sudoPass && /\bsudo\b/.test(cmd)) {
+    // Inject password via stdin: printf 'pass\n' | sudo -S ...
+    finalCmd = `printf '%s\\n' ${JSON.stringify(sudoPass)} | ${cmd.replace(/\bsudo\b/g, 'sudo -S')}`;
+  }
   return new Promise(resolve => {
-    const child = exec(cmd, {
+    const child = exec(finalCmd, {
       cwd:       cwd || os.homedir(),
       timeout:   Math.min(timeoutMs, 60000),
       maxBuffer: 2 * 1024 * 1024,
@@ -123,6 +128,32 @@ function runCommand(cmd, cwd, timeoutMs = 15000) {
       });
     });
     child.on('error', err => resolve({ stdout: '', stderr: '', code: 1, timedOut: false, error: err.message }));
+  });
+}
+
+// macOS GUI auth dialog — no password required, shows native prompt
+function runCommandAsSudo(cmd, cwd, timeoutMs = 60000) {
+  const tmpFile = `/tmp/aiagent_${Date.now()}.sh`;
+  const escaped = (cwd || os.homedir()).replace(/"/g, '\\"');
+  const script  = `#!/bin/bash\ncd "${escaped}"\n${cmd}\n`;
+  return new Promise(async resolve => {
+    try {
+      await fs.promises.writeFile(tmpFile, script, { mode: 0o755 });
+      const child = exec(
+        `osascript -e 'do shell script "bash ${tmpFile}" with administrator privileges'`,
+        { timeout: Math.min(timeoutMs, 120000), maxBuffer: 2 * 1024 * 1024 },
+        async (err, stdout, stderr) => {
+          await fs.promises.unlink(tmpFile).catch(() => {});
+          resolve({ stdout: stdout || '', stderr: stderr || (err?.message || ''), code: err ? 1 : 0, timedOut: err?.killed ?? false });
+        }
+      );
+      child.on('error', async err => {
+        await fs.promises.unlink(tmpFile).catch(() => {});
+        resolve({ stdout: '', stderr: err.message, code: 1, timedOut: false });
+      });
+    } catch (e) {
+      resolve({ stdout: '', stderr: e.message, code: 1, timedOut: false });
+    }
   });
 }
 
@@ -171,4 +202,4 @@ function extractAllBashCommands(aiText) {
   return commands;
 }
 
-module.exports = { getStatus, listProcesses, killProcess, runCommand, listFiles, makeDir, extractBashCommand, extractAllBashCommands };
+module.exports = { getStatus, listProcesses, killProcess, runCommand, runCommandAsSudo, listFiles, makeDir, extractBashCommand, extractAllBashCommands };

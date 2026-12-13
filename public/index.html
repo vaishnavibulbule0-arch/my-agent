@@ -537,7 +537,9 @@
       <label style="font-size:11px;color:var(--text-muted);">Model:</label>
       <select id="agent-model" class="model-select"></select>
       <label style="font-size:11px;color:var(--text-muted);">Dir:</label>
-      <input id="agent-cwd" type="text" style="font-family:monospace;font-size:11px;background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:3px 8px;color:var(--text);width:180px;" placeholder="/Users/rahul" />
+      <input id="agent-cwd" type="text" style="font-family:monospace;font-size:11px;background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:3px 8px;color:var(--text);width:160px;" placeholder="/Users/rahul" />
+      <label style="font-size:11px;color:var(--text-muted);">Sudo:</label>
+      <input id="sudo-pass" type="password" style="font-size:11px;background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:3px 8px;color:var(--text);width:120px;" placeholder="password (optional)" />
       <button class="btn" onclick="toggleTools()" style="font-size:11px;padding:3px 10px;">⚙ Tools</button>
     </div>
   </div>
@@ -1023,9 +1025,10 @@
 
   async function sendAgentMsg() {
     const input = document.getElementById('agent-input');
-    const message = input.value.trim();
-    const model   = document.getElementById('agent-model').value;
-    const cwd     = document.getElementById('agent-cwd').value.trim();
+    const message     = input.value.trim();
+    const model       = document.getElementById('agent-model').value;
+    const cwd         = document.getElementById('agent-cwd').value.trim();
+    const sudoPassword = document.getElementById('sudo-pass').value || undefined;
     if (!message || agentBusy) return;
 
     agentBusy = true;
@@ -1091,7 +1094,7 @@
       const response = await fetch('/api/agent/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message, model, history: agentHistory, cwd: cwd || undefined }),
+        body: JSON.stringify({ message, model, history: agentHistory, cwd: cwd || undefined, sudoPassword }),
       });
 
       if (!response.ok) {
@@ -1208,6 +1211,7 @@
   async function runDirectCmd() {
     const cmd = document.getElementById('agent-cmd').value.trim();
     const cwd = document.getElementById('agent-cwd').value.trim();
+    const sudoPassword = document.getElementById('sudo-pass').value || undefined;
     if (!cmd) return;
     const btn = document.getElementById('agent-cmd-btn');
     btn.disabled = true; btn.textContent = 'Running…';
@@ -1215,7 +1219,7 @@
     try {
       const r = await fetch('/api/system/exec', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cmd, cwd: cwd || undefined }),
+        body: JSON.stringify({ cmd, cwd: cwd || undefined, sudoPassword }),
       });
       const d = await r.json();
       appendAgentMsg('ai', 'Shell output:', [{ cmd, execution: d }]);

@@ -16,6 +16,22 @@ class ChatGPTAdapter extends BaseAdapter {
 
     await this.page.evaluateOnNewDocument(() => {
       Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+
+      // DOM → Markdown converter that preserves code-block fences
+      window._domToMd = function domToMd(node) {
+        if (node.nodeType === 3) return node.textContent;
+        const tag = node.tagName?.toUpperCase();
+        if (!tag || tag === 'SCRIPT' || tag === 'STYLE' || tag === 'SVG') return '';
+        if (tag === 'BR') return '\n';
+        if (tag === 'PRE') {
+          const code = node.querySelector('code');
+          const lang = (code?.className || '').match(/language-(\w+)/)?.[1] || 'bash';
+          return '\n```' + lang + '\n' + (code || node).textContent.trim() + '\n```\n';
+        }
+        const inner = [...node.childNodes].map(domToMd).join('');
+        const BLOCK = ['P','DIV','LI','H1','H2','H3','H4','H5','H6','UL','OL','BLOCKQUOTE'];
+        return BLOCK.includes(tag) ? inner + '\n' : inner;
+      };
     });
     await this.page.setUserAgent(
       'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
@@ -109,7 +125,8 @@ class ChatGPTAdapter extends BaseAdapter {
 
     const response = await this.page.evaluate(() => {
       const msgs = document.querySelectorAll('[data-message-author-role="assistant"]');
-      return msgs.length ? msgs[msgs.length - 1].innerText.trim() : null;
+      if (!msgs.length) return null;
+      return window._domToMd(msgs[msgs.length - 1]);
     });
 
     if (!response) throw new Error('Could not extract ChatGPT response');
@@ -198,7 +215,8 @@ class ChatGPTAdapter extends BaseAdapter {
 
     const response = await this.page.evaluate(() => {
       const msgs = document.querySelectorAll('[data-message-role="assistant"]');
-      return msgs.length ? msgs[msgs.length - 1].innerText.trim() : null;
+      if (!msgs.length) return null;
+      return window._domToMd(msgs[msgs.length - 1]);
     }).catch(() => null);
 
     if (!response) throw new Error('Could not extract ChatGPT response');

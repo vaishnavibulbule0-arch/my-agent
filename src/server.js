@@ -157,11 +157,22 @@ app.post('/api/system/kill', async (req, res) => {
 });
 
 app.post('/api/system/exec', async (req, res) => {
-  const { cmd, cwd, timeout } = req.body;
+  const { cmd, cwd, timeout, sudoPassword } = req.body;
   if (!cmd || typeof cmd !== 'string') return res.status(400).json({ error: 'cmd required' });
   try {
-    const result = await system.runCommand(cmd, cwd, timeout);
+    const result = await system.runCommand(cmd, cwd, timeout, sudoPassword || undefined);
     console.log(`[exec] ${cmd.slice(0, 80)}`);
+    res.json(result);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// Explicit sudo via macOS GUI auth dialog (no password needed from client)
+app.post('/api/system/sudo', async (req, res) => {
+  const { cmd, cwd } = req.body;
+  if (!cmd) return res.status(400).json({ error: 'cmd required' });
+  try {
+    console.log(`[sudo] ${cmd.slice(0, 80)}`);
+    const result = await system.runCommandAsSudo(cmd, cwd);
     res.json(result);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -236,11 +247,19 @@ TOOLS YOU CAN USE:
 • Git:      status, diff, add, commit, push, clone
 
 HOW TO RESPOND:
-• For ACTIONS: output each step as a separate \`\`\`bash block — they all execute in order
+• For ACTIONS: output each step as a separate \`\`\`bash block
 • For INFORMATION: answer directly using the LIVE DATA above with actual numbers
 • One-line explanation per step max — keep it concise
 • NEVER say "I cannot access your system" — you can
 • NEVER ask which OS — it is macOS
+
+CRITICAL — AUTOMATIC EXECUTION:
+Your \`\`\`bash blocks are AUTOMATICALLY executed on the user's machine the moment you send them.
+You will see the output in the next message.
+DO NOT tell the user to "run this command" or "paste the output here".
+DO NOT say "I cannot run commands for you".
+Just write the bash block and it runs.
+Sudo is available if needed.
 
 User: ${message}`;
 }
@@ -315,7 +334,7 @@ app.post('/api/agent/chat', async (req, res) => {
 // ── Streaming agent (SSE) — real-time step-by-step execution ─────────────────
 
 app.post('/api/agent/stream', async (req, res) => {
-  const { message, model = 'chatgpt', history = [], cwd } = req.body;
+  const { message, model = 'chatgpt', history = [], cwd, sudoPassword } = req.body;
   if (!message) { res.status(400).json({ error: 'message required' }); return; }
 
   const adapter = ADAPTERS[model];
@@ -347,7 +366,7 @@ app.post('/api/agent/stream', async (req, res) => {
     for (const cmd of commands) {
       ev({ type: 'cmd', cmd });
       console.log(`[agent-stream] exec: ${cmd.slice(0, 80)}`);
-      const result = await system.runCommand(cmd, workdir);
+      const result = await system.runCommand(cmd, workdir, 15000, sudoPassword || undefined);
       ev({ type: 'output', cmd, stdout: result.stdout, stderr: result.stderr, code: result.code, timedOut: result.timedOut });
     }
 

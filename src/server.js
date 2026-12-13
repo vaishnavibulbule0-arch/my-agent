@@ -234,32 +234,30 @@ function buildAgentPrompt(message, status, procs, history, cwd) {
       '\n=== END ===\n'
     : '';
 
-  return `You are a powerful AI agent (like Claude Code) running on the user's macOS machine. You have FULL access to the filesystem, can run any terminal command, write/edit code, and complete any task autonomously.
+  return `You are a powerful AI coding and system agent running directly on the user's macOS machine — exactly like Claude Code or Devin. You have FULL filesystem access, a persistent shell, and can complete any task autonomously.
 
 ${sysBlock}
 ${histBlock}
-TOOLS YOU CAN USE:
-• Shell:    any bash/zsh command, pipes, scripts
-• Files:    cat, echo, tee, cp, mv, rm, find
-• Search:   grep -r, find, ag
-• Code:     python3, node, ruby, swift, go, rust
-• Packages: npm, pip, brew, cargo, gem
-• Git:      status, diff, add, commit, push, clone
+━━━ TOOLS ━━━
+• Any bash/zsh command, pipes, scripts, background jobs
+• Write files:  tee /path/file << 'EOF' ... EOF   OR   cat > file << 'EOF' ... EOF
+• Edit files:   sed -i 's/old/new/g' file  OR  python3 -c "open(...).write(...)"
+• Read files:   cat /path/file
+• Search:       grep -r "pattern" .   OR   find . -name "*.js"
+• Run code:     python3 script.py  |  node index.js  |  swift file.swift
+• Packages:     npm install  |  pip install  |  brew install  |  cargo add
+• Git:          git status/diff/add/commit/push/clone
 
-HOW TO RESPOND:
-• For ACTIONS: output each step as a separate \`\`\`bash block
-• For INFORMATION: answer directly using the LIVE DATA above with actual numbers
-• One-line explanation per step max — keep it concise
-• NEVER say "I cannot access your system" — you can
-• NEVER ask which OS — it is macOS
-
-CRITICAL — AUTOMATIC EXECUTION:
-Your \`\`\`bash blocks are AUTOMATICALLY executed on the user's machine the moment you send them.
-You will see the output in the next message.
-DO NOT tell the user to "run this command" or "paste the output here".
-DO NOT say "I cannot run commands for you".
-Just write the bash block and it runs.
-Sudo is available if needed.
+━━━ RULES (FOLLOW EXACTLY) ━━━
+1. This is a LIVE AGENTIC LOOP. Your bash blocks run IMMEDIATELY on the machine.
+2. You will receive the output of each command and can keep going.
+3. NEVER say "I cannot access your system" — you have full access.
+4. NEVER tell the user to run commands manually.
+5. NEVER output a file tree or directory structure inside a bash block — it is not a command.
+6. NEVER say "paste output here" — you get it automatically.
+7. For multi-step tasks: do ONE logical step per response, see the output, continue.
+8. To write a file use a heredoc in a bash block — it will be created on disk.
+9. macOS only. Sudo available.
 
 User: ${message}`;
 }
@@ -331,7 +329,7 @@ app.post('/api/agent/chat', async (req, res) => {
   }
 });
 
-// ── Streaming agent (SSE) — real-time step-by-step execution ─────────────────
+// ── Streaming agent — ReAct loop (observe → act → repeat until done) ─────────
 
 app.post('/api/agent/stream', async (req, res) => {
   const { message, model = 'chatgpt', history = [], cwd, sudoPassword } = req.body;
@@ -346,31 +344,72 @@ app.post('/api/agent/stream', async (req, res) => {
   res.flushHeaders();
 
   const ev = (data) => res.write(`data: ${JSON.stringify(data)}\n\n`);
+  const MAX_ITER = 8;
 
   try {
-    ev({ type: 'thinking' });
-
     const [status, procs] = await Promise.all([
       system.getStatus().catch(() => null),
       system.listProcesses().catch(() => []),
     ]);
 
-    const prompt = buildAgentPrompt(message, status, procs, history, cwd);
-    const workdir = cwd || status?.homedir || require('os').homedir();
+    let workdir = cwd || status?.homedir || require('os').homedir();
+    let iterPrompt = buildAgentPrompt(message, status, procs, history, cwd);
+    let finalText = '';
 
-    console.log(`[agent-stream] model=${model} msg="${message.slice(0,60)}"`);
-    const aiResponse = await adapter.sendMessage(prompt);
-    ev({ type: 'ai', text: aiResponse });
+    for (let iter = 1; iter <= MAX_ITER; iter++) {
+      ev({ type: 'thinking', iteration: iter });
+      console.log(`[agent-stream] iter=${iter} model=${model} cwd=${workdir}`);
 
-    const commands = system.extractAllBashCommands(aiResponse);
-    for (const cmd of commands) {
-      ev({ type: 'cmd', cmd });
-      console.log(`[agent-stream] exec: ${cmd.slice(0, 80)}`);
-      const result = await system.runCommand(cmd, workdir, 15000, sudoPassword || undefined);
-      ev({ type: 'output', cmd, stdout: result.stdout, stderr: result.stderr, code: result.code, timedOut: result.timedOut });
+      const aiResponse = await adapter.sendMessage(iterPrompt);
+      finalText = aiResponse;
+      ev({ type: 'ai', text: aiResponse, iteration: iter });
+
+      const commands = system.extractAllBashCommands(aiResponse);
+
+      // No commands → AI gave a final text answer; task complete
+      if (commands.length === 0) break;
+
+      const outputParts = [];
+
+      for (const cmd of commands) {
+        ev({ type: 'cmd', cmd, iteration: iter });
+        console.log(`[agent-stream] exec: ${cmd.slice(0, 80)}`);
+
+        // Track CWD: append pwd marker after the command using newlines (safe with heredocs)
+        const tracked = `${cmd}\n_ec=$?\necho "__AGENTCWD__:$(pwd)"\nexit $_ec`;
+        const result = await system.runCommand(tracked, workdir, 20000, sudoPassword || undefined);
+
+        // Extract updated CWD
+        const cwdMatch = result.stdout.match(/__AGENTCWD__:(.+)/);
+        if (cwdMatch) {
+          workdir = cwdMatch[1].trim();
+          result.stdout = result.stdout.replace(/\n?__AGENTCWD__:.+$/, '').trimEnd();
+        }
+
+        ev({ type: 'output', cmd, stdout: result.stdout, stderr: result.stderr, code: result.code, timedOut: result.timedOut, iteration: iter });
+
+        outputParts.push(
+          `$ ${cmd}\n` +
+          (result.stdout?.trim() ? result.stdout.trim() + '\n' : '') +
+          (result.stderr?.trim() ? `[stderr] ${result.stderr.trim()}\n` : '') +
+          `[exit:${result.code}]`
+        );
+      }
+
+      if (iter >= MAX_ITER) { ev({ type: 'max_iterations' }); break; }
+
+      // Build next-iteration prompt — feed results back to AI
+      const summary = outputParts.join('\n\n');
+      const truncated = summary.length > 3000 ? '…(truncated)\n' + summary.slice(-3000) : summary;
+
+      iterPrompt =
+        `Continuing task: "${message}"\nCurrent directory: ${workdir}\n\n` +
+        `Step ${iter} results:\n${truncated}\n\n` +
+        `If the task is fully complete, respond with a summary only (no bash blocks).\n` +
+        `Otherwise output the next bash command(s) to continue.`;
     }
 
-    ev({ type: 'done', aiText: aiResponse });
+    ev({ type: 'done', aiText: finalText });
   } catch (e) {
     console.error('[agent-stream] error:', e.message);
     ev({ type: 'error', message: e.message });

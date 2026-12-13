@@ -1118,20 +1118,54 @@
             let ev;
             try { ev = JSON.parse(line.slice(6)); } catch { continue; }
 
-            if (ev.type === 'ai') {
-              typingBubble.remove();
+            if (ev.type === 'thinking') {
+              if (ev.iteration === 1) {
+                // keep typing bubble
+              } else {
+                // Show "Step N" separator between iterations
+                const sep = document.createElement('div');
+                sep.style.cssText = 'font-size:11px;color:var(--yellow);padding:4px 0;border-top:1px solid var(--border);margin:6px 0;';
+                sep.textContent = `⟳ Step ${ev.iteration} — continuing…`;
+                aiWrap.appendChild(sep);
+                agentChat.scrollTop = agentChat.scrollHeight;
+              }
+            } else if (ev.type === 'ai') {
               fullAiText = ev.text;
               const textOnly = ev.text.replace(/```[\s\S]*?```/g, '').trim();
-              if (textOnly) {
+              if (ev.iteration === 1) {
+                typingBubble.remove();
+                // Show initial explanation above everything else
+                if (textOnly) {
+                  const b = document.createElement('div');
+                  b.className = 'agent-bubble'; b.textContent = textOnly;
+                  aiWrap.insertBefore(b, aiWrap.firstChild);
+                }
+              } else if (textOnly && !ev.text.includes('```')) {
+                // Final iteration — text-only answer or summary
                 const b = document.createElement('div');
-                b.className = 'agent-bubble'; b.textContent = textOnly;
-                aiWrap.insertBefore(b, aiWrap.firstChild);
+                b.className = 'agent-bubble';
+                b.style.borderLeft = '3px solid var(--green)';
+                b.textContent = textOnly;
+                aiWrap.appendChild(b);
+                agentChat.scrollTop = agentChat.scrollHeight;
               }
             } else if (ev.type === 'cmd') {
               addCmdBlock(ev.cmd);
             } else if (ev.type === 'output') {
               addOutputBlock(ev.stdout, ev.stderr, ev.code, ev.timedOut);
+            } else if (ev.type === 'max_iterations') {
+              const note = document.createElement('div');
+              note.style.cssText = 'font-size:11px;color:var(--yellow);padding:4px 0;margin-top:4px;';
+              note.textContent = '⚠ Reached max steps (8). Task may need more work.';
+              aiWrap.appendChild(note);
+              agentChat.scrollTop = agentChat.scrollHeight;
             } else if (ev.type === 'done') {
+              // Show green "done" badge
+              const done = document.createElement('div');
+              done.style.cssText = 'font-size:11px;color:var(--green);padding:4px 0;margin-top:4px;';
+              done.textContent = '✓ Done';
+              aiWrap.appendChild(done);
+              agentChat.scrollTop = agentChat.scrollHeight;
               agentHistory.push({ role: 'user', content: message });
               agentHistory.push({ role: 'agent', content: fullAiText || 'Done' });
               if (agentHistory.length > 20) agentHistory = agentHistory.slice(-20);

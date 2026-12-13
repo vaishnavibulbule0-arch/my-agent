@@ -178,6 +178,73 @@ app.post('/api/system/mkdir', async (req, res) => {
   catch (e) { res.status(400).json({ error: e.message }); }
 });
 
+// ── File read / write ─────────────────────────────────────────────────────────
+
+app.get('/api/system/read', async (req, res) => {
+  const { path: fp } = req.query;
+  if (!fp) return res.status(400).json({ error: 'path required' });
+  try {
+    const content = await require('fs').promises.readFile(fp, 'utf8');
+    res.json({ path: fp, content });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+app.post('/api/system/write', async (req, res) => {
+  const { path: fp, content } = req.body;
+  if (!fp || content === undefined) return res.status(400).json({ error: 'path and content required' });
+  try {
+    await require('fs').promises.mkdir(require('path').dirname(fp), { recursive: true });
+    await require('fs').promises.writeFile(fp, content, 'utf8');
+    res.json({ written: true, path: fp });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+// ── Shared agent prompt builder ───────────────────────────────────────────────
+
+function buildAgentPrompt(message, status, procs, history, cwd) {
+  const workdir = cwd || status?.homedir || require('os').homedir();
+  const sysBlock = status ? [
+    '=== LIVE SYSTEM DATA ===',
+    `Host: ${status.hostname} | macOS | ${status.arch}`,
+    `CPU:  ${status.cpu.percent}% | ${status.cpu.cores} cores | ${status.cpu.model}`,
+    `RAM:  ${(status.memory.used/1e9).toFixed(1)} GB / ${(status.memory.total/1e9).toFixed(1)} GB`,
+    `Disk: ${(status.disk.used/1e9).toFixed(1)} GB / ${(status.disk.total/1e9).toFixed(1)} GB`,
+    `CWD:  ${workdir}`,
+    'TOP PROCESSES:',
+    ...procs.slice(0, 8).map(p =>
+      `  ${String(p.pid).padEnd(6)} cpu:${String(p.cpu+'%').padEnd(6)} ${p.command.slice(0, 45)}`
+    ),
+    '=== END ===',
+  ].join('\n') : '(system data unavailable)';
+
+  const histBlock = history.length
+    ? '\n=== CHAT HISTORY ===\n' +
+      history.slice(-8).map(h => `${h.role === 'user' ? 'User' : 'Agent'}: ${h.content.slice(0, 400)}`).join('\n') +
+      '\n=== END ===\n'
+    : '';
+
+  return `You are a powerful AI agent (like Claude Code) running on the user's macOS machine. You have FULL access to the filesystem, can run any terminal command, write/edit code, and complete any task autonomously.
+
+${sysBlock}
+${histBlock}
+TOOLS YOU CAN USE:
+• Shell:    any bash/zsh command, pipes, scripts
+• Files:    cat, echo, tee, cp, mv, rm, find
+• Search:   grep -r, find, ag
+• Code:     python3, node, ruby, swift, go, rust
+• Packages: npm, pip, brew, cargo, gem
+• Git:      status, diff, add, commit, push, clone
+
+HOW TO RESPOND:
+• For ACTIONS: output each step as a separate \`\`\`bash block — they all execute in order
+• For INFORMATION: answer directly using the LIVE DATA above with actual numbers
+• One-line explanation per step max — keep it concise
+• NEVER say "I cannot access your system" — you can
+• NEVER ask which OS — it is macOS
+
+User: ${message}`;
+}
+
 // ── AI Agent route ─────────────────────────────────────────────────────────────
 
 app.post('/api/agent/run', async (req, res) => {
@@ -210,80 +277,87 @@ app.post('/api/agent/run', async (req, res) => {
   }
 });
 
-// ── Smart conversational agent ────────────────────────────────────────────────
-// Injects LIVE system data into every AI prompt so it can answer system
-// questions accurately and execute commands on the machine.
+// ── Smart conversational agent (non-streaming fallback) ──────────────────────
 
 app.post('/api/agent/chat', async (req, res) => {
-  const { message, model = 'duckduckgo', history = [], cwd } = req.body;
+  const { message, model = 'chatgpt', history = [], cwd } = req.body;
   if (!message) return res.status(400).json({ error: 'message required' });
 
   const adapter = ADAPTERS[model];
   if (!adapter?.ready) return res.status(503).json({ error: `Model "${model}" not ready` });
 
-  const os = require('os');
-
-  // Gather live system data in parallel (don't block on failure)
   const [status, procs] = await Promise.all([
     system.getStatus().catch(() => null),
     system.listProcesses().catch(() => []),
   ]);
 
-  // Build the system context block
-  const sysBlock = status ? `
-=== LIVE SYSTEM DATA (real, current) ===
-Host: ${status.hostname} | macOS | ${status.arch}
-CPU:  ${status.cpu.percent}% used | ${status.cpu.cores} cores | ${status.cpu.model}
-RAM:  ${(status.memory.used/1e9).toFixed(1)} GB used / ${(status.memory.total/1e9).toFixed(1)} GB total (${status.memory.usedPercent}%)
-Disk: ${(status.disk.used/1e9).toFixed(1)} GB used / ${(status.disk.total/1e9).toFixed(1)} GB total (${status.disk.usedPercent}%)
-Uptime: ${Math.floor(status.uptime/3600)}h ${Math.floor((status.uptime%3600)/60)}m
-Home: ${status.homedir}
-CWD:  ${cwd || status.homedir}
-
-TOP PROCESSES (by CPU):
-${procs.slice(0, 12).map(p =>
-  `  PID ${String(p.pid).padEnd(6)} CPU ${String(p.cpu+'%').padEnd(6)} MEM ${String(p.mem+'%').padEnd(6)} ${p.command.slice(0, 50)}`
-).join('\n')}
-=== END SYSTEM DATA ===
-` : '(system data unavailable)';
-
-  // Build conversation history block
-  const histBlock = history.length
-    ? '\n=== CONVERSATION SO FAR ===\n' +
-      history.map(h => `${h.role === 'user' ? 'User' : 'Agent'}: ${h.content}`).join('\n') +
-      '\n=== END HISTORY ===\n'
-    : '';
-
-  const prompt = `You are a smart system agent running directly on the user's macOS computer. You have real-time access to this machine's data.
-
-${sysBlock}
-${histBlock}
-RULES — follow these exactly:
-1. When asked about system info (storage, CPU, RAM, processes, uptime, etc.) — USE the live data above. It is real. Answer directly with the numbers.
-2. When asked to DO something (create folder, install package, write file, run a script, kill a process) — reply with a brief explanation followed by the shell command inside a \`\`\`bash code block. The command will be automatically executed on the machine.
-3. NEVER say "I cannot access your system" — you can. The data is right above.
-4. NEVER ask "which OS are you on?" — it is macOS.
-5. Keep answers short and direct.
-
-User: ${message}`;
+  const prompt = buildAgentPrompt(message, status, procs, history, cwd);
 
   try {
     console.log(`[agent-chat] model=${model} msg="${message.slice(0,60)}"`);
     const aiResponse = await adapter.sendMessage(prompt);
 
-    // Extract and run any bash command the AI generated
-    const extractedCmd = system.extractBashCommand(aiResponse);
-    let execution = null;
-    if (extractedCmd) {
-      console.log(`[agent-chat] exec: ${extractedCmd.slice(0, 80)}`);
-      execution = await system.runCommand(extractedCmd, cwd || status?.homedir);
+    const commands = system.extractAllBashCommands(aiResponse);
+    const steps = [];
+    for (const cmd of commands) {
+      console.log(`[agent-chat] exec: ${cmd.slice(0, 80)}`);
+      const execution = await system.runCommand(cmd, cwd || status?.homedir);
+      steps.push({ cmd, execution });
     }
 
-    res.json({ aiResponse, extractedCmd, execution });
+    res.json({ aiResponse, steps });
   } catch (e) {
     console.error('[agent-chat] error:', e.message);
     res.status(500).json({ error: e.message });
   }
+});
+
+// ── Streaming agent (SSE) — real-time step-by-step execution ─────────────────
+
+app.post('/api/agent/stream', async (req, res) => {
+  const { message, model = 'chatgpt', history = [], cwd } = req.body;
+  if (!message) { res.status(400).json({ error: 'message required' }); return; }
+
+  const adapter = ADAPTERS[model];
+  if (!adapter?.ready) { res.status(503).json({ error: `Model "${model}" not ready` }); return; }
+
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders();
+
+  const ev = (data) => res.write(`data: ${JSON.stringify(data)}\n\n`);
+
+  try {
+    ev({ type: 'thinking' });
+
+    const [status, procs] = await Promise.all([
+      system.getStatus().catch(() => null),
+      system.listProcesses().catch(() => []),
+    ]);
+
+    const prompt = buildAgentPrompt(message, status, procs, history, cwd);
+    const workdir = cwd || status?.homedir || require('os').homedir();
+
+    console.log(`[agent-stream] model=${model} msg="${message.slice(0,60)}"`);
+    const aiResponse = await adapter.sendMessage(prompt);
+    ev({ type: 'ai', text: aiResponse });
+
+    const commands = system.extractAllBashCommands(aiResponse);
+    for (const cmd of commands) {
+      ev({ type: 'cmd', cmd });
+      console.log(`[agent-stream] exec: ${cmd.slice(0, 80)}`);
+      const result = await system.runCommand(cmd, workdir);
+      ev({ type: 'output', cmd, stdout: result.stdout, stderr: result.stderr, code: result.code, timedOut: result.timedOut });
+    }
+
+    ev({ type: 'done', aiText: aiResponse });
+  } catch (e) {
+    console.error('[agent-stream] error:', e.message);
+    ev({ type: 'error', message: e.message });
+  }
+
+  res.end();
 });
 
 // Serve UI after all API routes

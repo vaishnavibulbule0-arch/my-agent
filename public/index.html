@@ -928,11 +928,14 @@
   function populateAgentModelSelect() {
     const sel = document.getElementById('agent-model');
     sel.innerHTML = '';
-    models.filter(m => m.ready).forEach(m => {
+    const ready = models.filter(m => m.ready);
+    ready.forEach(m => {
       const opt = document.createElement('option');
       opt.value = m.id; opt.textContent = label(m.id);
       sel.appendChild(opt);
     });
+    // Prefer ChatGPT — it's best for coding tasks
+    if (ready.find(m => m.id === 'chatgpt')) sel.value = 'chatgpt';
   }
 
   async function loadAgentStatus() {
@@ -965,70 +968,64 @@
     sendAgentMsg();
   }
 
-  function appendAgentMsg(role, content, cmd, execution) {
+  // Add an element to the agent chat. steps = [{cmd, execution}]
+  function appendAgentMsg(role, content, steps) {
     const agentChat = document.getElementById('agent-chat');
-    const agentEmpty = document.getElementById('agent-empty');
-    if (agentEmpty) agentEmpty.style.display = 'none';
+    document.getElementById('agent-empty').style.display = 'none';
 
     const wrap = document.createElement('div');
     wrap.className = `agent-msg ${role}`;
 
-    const bubble = document.createElement('div');
-    bubble.className = 'agent-bubble';
-    bubble.textContent = content;
-    wrap.appendChild(bubble);
+    if (content) {
+      // Strip code blocks for the text bubble — they're shown separately
+      const textOnly = content.replace(/```[\s\S]*?```/g, '').trim();
+      if (textOnly) {
+        const bubble = document.createElement('div');
+        bubble.className = 'agent-bubble';
+        bubble.textContent = textOnly;
+        wrap.appendChild(bubble);
+      }
+    }
 
-    if (cmd) {
+    (steps || []).forEach(({ cmd, execution }) => {
       const cmdBlock = document.createElement('div');
       cmdBlock.className = 'agent-cmd-block';
       cmdBlock.textContent = '$ ' + cmd;
       wrap.appendChild(cmdBlock);
-    }
 
-    if (execution) {
-      const outBlock = document.createElement('div');
-      outBlock.className = 'agent-output-block';
-      if (execution.stdout) {
-        const out = document.createElement('pre');
-        out.style.color = 'var(--green)';
-        out.textContent = execution.stdout.trim();
-        outBlock.appendChild(out);
+      if (execution) {
+        const outBlock = document.createElement('div');
+        outBlock.className = 'agent-output-block';
+        if (execution.stdout?.trim()) {
+          const pre = document.createElement('pre');
+          pre.style.color = 'var(--green)'; pre.textContent = execution.stdout.trim();
+          outBlock.appendChild(pre);
+        }
+        if (execution.stderr?.trim()) {
+          const pre = document.createElement('pre');
+          pre.style.color = 'var(--red)'; pre.textContent = execution.stderr.trim();
+          outBlock.appendChild(pre);
+        }
+        const note = document.createElement('div');
+        note.style.cssText = 'font-size:10px;color:var(--text-muted);margin-top:4px;';
+        note.textContent = `exit ${execution.code ?? 0}${execution.timedOut ? ' (timed out)' : ''}`;
+        outBlock.appendChild(note);
+        wrap.appendChild(outBlock);
       }
-      if (execution.stderr) {
-        const err = document.createElement('pre');
-        err.style.color = 'var(--red)';
-        err.textContent = execution.stderr.trim();
-        outBlock.appendChild(err);
-      }
-      const exitNote = document.createElement('div');
-      exitNote.style.cssText = 'font-size:10px;color:var(--text-muted);margin-top:4px;';
-      exitNote.textContent = `exit ${execution.code ?? 0}${execution.timedOut ? ' (timed out)' : ''}`;
-      outBlock.appendChild(exitNote);
-      wrap.appendChild(outBlock);
-    }
+    });
 
     agentChat.appendChild(wrap);
     agentChat.scrollTop = agentChat.scrollHeight;
+    return wrap;
   }
 
-  function showAgentTyping() {
-    const agentChat = document.getElementById('agent-chat');
-    const wrap = document.createElement('div');
-    wrap.className = 'agent-msg ai'; wrap.id = 'agent-typing-wrap';
-    const bubble = document.createElement('div');
-    bubble.className = 'agent-bubble agent-typing';
-    bubble.innerHTML = '<span></span><span></span><span></span>';
-    wrap.appendChild(bubble);
-    agentChat.appendChild(wrap);
-    agentChat.scrollTop = agentChat.scrollHeight;
-  }
-  function hideAgentTyping() { document.getElementById('agent-typing-wrap')?.remove(); }
+  // ── Streaming send ────────────────────────────────────────────────────────
 
   async function sendAgentMsg() {
     const input = document.getElementById('agent-input');
     const message = input.value.trim();
-    const model = document.getElementById('agent-model').value;
-    const cwd = document.getElementById('agent-cwd').value.trim();
+    const model   = document.getElementById('agent-model').value;
+    const cwd     = document.getElementById('agent-cwd').value.trim();
     if (!message || agentBusy) return;
 
     agentBusy = true;
@@ -1036,29 +1033,121 @@
     agentSendBtn.disabled = true; agentSendBtn.textContent = '…';
     input.value = ''; input.style.height = 'auto';
 
-    appendAgentMsg('user', message);
-    showAgentTyping();
+    // Show user message
+    appendAgentMsg('user', message, []);
+
+    // Create AI message container that we populate progressively
+    const agentChat = document.getElementById('agent-chat');
+    document.getElementById('agent-empty').style.display = 'none';
+    const aiWrap = document.createElement('div');
+    aiWrap.className = 'agent-msg ai';
+    const typingBubble = document.createElement('div');
+    typingBubble.className = 'agent-bubble agent-typing';
+    typingBubble.innerHTML = '<span></span><span></span><span></span>';
+    aiWrap.appendChild(typingBubble);
+    agentChat.appendChild(aiWrap);
+    agentChat.scrollTop = agentChat.scrollHeight;
+
+    let fullAiText = '';
+    // FIFO queue to match cmd → output events
+    const cmdQueue = [];
+
+    function addCmdBlock(cmd) {
+      const block = document.createElement('div');
+      block.className = 'agent-cmd-block';
+      block.dataset.cmd = cmd;
+      block.innerHTML = `$ ${cmd} <span style="float:right;color:var(--yellow)">⏳</span>`;
+      aiWrap.appendChild(block);
+      agentChat.scrollTop = agentChat.scrollHeight;
+      cmdQueue.push(block);
+      return block;
+    }
+
+    function addOutputBlock(stdout, stderr, code, timedOut) {
+      const cmdBlock = cmdQueue.shift();
+      if (cmdBlock) cmdBlock.querySelector('span')?.remove();
+      if (!stdout?.trim() && !stderr?.trim()) return;
+      const outBlock = document.createElement('div');
+      outBlock.className = 'agent-output-block';
+      if (stdout?.trim()) {
+        const pre = document.createElement('pre');
+        pre.style.color = 'var(--green)'; pre.textContent = stdout.trim();
+        outBlock.appendChild(pre);
+      }
+      if (stderr?.trim()) {
+        const pre = document.createElement('pre');
+        pre.style.color = 'var(--red)'; pre.textContent = stderr.trim();
+        outBlock.appendChild(pre);
+      }
+      const note = document.createElement('div');
+      note.style.cssText = 'font-size:10px;color:var(--text-muted);margin-top:4px;';
+      note.textContent = `exit ${code ?? 0}${timedOut ? ' (timed out)' : ''}`;
+      outBlock.appendChild(note);
+      aiWrap.appendChild(outBlock);
+      agentChat.scrollTop = agentChat.scrollHeight;
+    }
 
     try {
-      const r = await fetch('/api/agent/chat', {
+      const response = await fetch('/api/agent/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ message, model, history: agentHistory, cwd: cwd || undefined }),
       });
-      const d = await r.json();
-      hideAgentTyping();
 
-      if (d.error) {
-        appendAgentMsg('ai', 'Error: ' + d.error);
+      if (!response.ok) {
+        const err = await response.json().catch(() => ({ error: response.statusText }));
+        typingBubble.className = 'agent-bubble';
+        typingBubble.textContent = 'Error: ' + (err.error || response.statusText);
       } else {
-        appendAgentMsg('ai', d.aiResponse, d.extractedCmd, d.execution);
-        agentHistory.push({ role: 'user', content: message });
-        agentHistory.push({ role: 'agent', content: d.aiResponse });
-        if (agentHistory.length > 20) agentHistory = agentHistory.slice(-20);
+        const reader = response.body.getReader();
+        const dec = new TextDecoder();
+        let buf = '';
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          const lines = buf.split('\n');
+          buf = lines.pop();
+
+          for (const line of lines) {
+            if (!line.startsWith('data: ')) continue;
+            let ev;
+            try { ev = JSON.parse(line.slice(6)); } catch { continue; }
+
+            if (ev.type === 'ai') {
+              typingBubble.remove();
+              fullAiText = ev.text;
+              const textOnly = ev.text.replace(/```[\s\S]*?```/g, '').trim();
+              if (textOnly) {
+                const b = document.createElement('div');
+                b.className = 'agent-bubble'; b.textContent = textOnly;
+                aiWrap.insertBefore(b, aiWrap.firstChild);
+              }
+            } else if (ev.type === 'cmd') {
+              addCmdBlock(ev.cmd);
+            } else if (ev.type === 'output') {
+              addOutputBlock(ev.stdout, ev.stderr, ev.code, ev.timedOut);
+            } else if (ev.type === 'done') {
+              agentHistory.push({ role: 'user', content: message });
+              agentHistory.push({ role: 'agent', content: fullAiText || 'Done' });
+              if (agentHistory.length > 20) agentHistory = agentHistory.slice(-20);
+            } else if (ev.type === 'error') {
+              typingBubble.remove();
+              const b = document.createElement('div');
+              b.className = 'agent-bubble'; b.textContent = 'Error: ' + ev.message;
+              aiWrap.appendChild(b);
+              agentChat.scrollTop = agentChat.scrollHeight;
+            }
+          }
+        }
       }
     } catch (e) {
-      hideAgentTyping();
-      appendAgentMsg('ai', 'Network error: ' + e.message);
+      typingBubble.remove();
+      const b = document.createElement('div');
+      b.className = 'agent-bubble'; b.textContent = 'Network error: ' + e.message;
+      aiWrap.appendChild(b);
+      agentChat.scrollTop = agentChat.scrollHeight;
     }
 
     agentBusy = false;
@@ -1109,9 +1198,9 @@
         body: JSON.stringify({ pid }),
       });
       const d = await r.json();
-      appendAgentMsg('ai', d.error ? `Error killing PID ${pid}: ${d.error}` : `Killed PID ${pid}.`);
+      appendAgentMsg('ai', d.error ? `Error killing PID ${pid}: ${d.error}` : `Killed PID ${pid}.`, []);
       if (!d.error) setTimeout(loadProcesses, 800);
-    } catch (e) { appendAgentMsg('ai', 'Error: ' + e.message); }
+    } catch (e) { appendAgentMsg('ai', 'Error: ' + e.message, []); }
   }
 
   // ── Direct command execution ───────────────────────────────────────────────
@@ -1129,8 +1218,8 @@
         body: JSON.stringify({ cmd, cwd: cwd || undefined }),
       });
       const d = await r.json();
-      appendAgentMsg('ai', 'Shell output:', cmd, d);
-    } catch (e) { appendAgentMsg('ai', 'Error: ' + e.message); }
+      appendAgentMsg('ai', 'Shell output:', [{ cmd, execution: d }]);
+    } catch (e) { appendAgentMsg('ai', 'Error: ' + e.message, []); }
 
     btn.disabled = false; btn.textContent = 'Run';
   }

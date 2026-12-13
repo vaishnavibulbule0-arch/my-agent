@@ -153,13 +153,22 @@ async function makeDir(dirPath) {
 // ── Extract bash command from AI response ─────────────────────────────────────
 
 function extractBashCommand(aiText) {
-  // 1. Fenced code block with optional language tag
   const fenced = aiText.match(/```(?:bash|sh|shell|zsh|cmd|powershell|terminal)?\s*\n?([\s\S]+?)```/);
   if (fenced) return fenced[1].trim();
-  // 2. Single-line inline code
   const inline = aiText.match(/`([^`\n]+)`/);
   if (inline) return inline[1].trim();
   return null;
 }
 
-module.exports = { getStatus, listProcesses, killProcess, runCommand, listFiles, makeDir, extractBashCommand };
+function extractAllBashCommands(aiText) {
+  const commands = [];
+  const regex = /```(?:bash|sh|shell|zsh|cmd|powershell|terminal)?\s*\n?([\s\S]+?)```/g;
+  let m;
+  while ((m = regex.exec(aiText)) !== null) {
+    const cmd = m[1].trim();
+    if (cmd) commands.push(cmd);
+  }
+  return commands;
+}
+
+module.exports = { getStatus, listProcesses, killProcess, runCommand, listFiles, makeDir, extractBashCommand, extractAllBashCommands };

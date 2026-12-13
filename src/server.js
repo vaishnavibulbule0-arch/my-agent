@@ -210,6 +210,82 @@ app.post('/api/agent/run', async (req, res) => {
   }
 });
 
+// ── Smart conversational agent ────────────────────────────────────────────────
+// Injects LIVE system data into every AI prompt so it can answer system
+// questions accurately and execute commands on the machine.
+
+app.post('/api/agent/chat', async (req, res) => {
+  const { message, model = 'duckduckgo', history = [], cwd } = req.body;
+  if (!message) return res.status(400).json({ error: 'message required' });
+
+  const adapter = ADAPTERS[model];
+  if (!adapter?.ready) return res.status(503).json({ error: `Model "${model}" not ready` });
+
+  const os = require('os');
+
+  // Gather live system data in parallel (don't block on failure)
+  const [status, procs] = await Promise.all([
+    system.getStatus().catch(() => null),
+    system.listProcesses().catch(() => []),
+  ]);
+
+  // Build the system context block
+  const sysBlock = status ? `
+=== LIVE SYSTEM DATA (real, current) ===
+Host: ${status.hostname} | macOS | ${status.arch}
+CPU:  ${status.cpu.percent}% used | ${status.cpu.cores} cores | ${status.cpu.model}
+RAM:  ${(status.memory.used/1e9).toFixed(1)} GB used / ${(status.memory.total/1e9).toFixed(1)} GB total (${status.memory.usedPercent}%)
+Disk: ${(status.disk.used/1e9).toFixed(1)} GB used / ${(status.disk.total/1e9).toFixed(1)} GB total (${status.disk.usedPercent}%)
+Uptime: ${Math.floor(status.uptime/3600)}h ${Math.floor((status.uptime%3600)/60)}m
+Home: ${status.homedir}
+CWD:  ${cwd || status.homedir}
+
+TOP PROCESSES (by CPU):
+${procs.slice(0, 12).map(p =>
+  `  PID ${String(p.pid).padEnd(6)} CPU ${String(p.cpu+'%').padEnd(6)} MEM ${String(p.mem+'%').padEnd(6)} ${p.command.slice(0, 50)}`
+).join('\n')}
+=== END SYSTEM DATA ===
+` : '(system data unavailable)';
+
+  // Build conversation history block
+  const histBlock = history.length
+    ? '\n=== CONVERSATION SO FAR ===\n' +
+      history.map(h => `${h.role === 'user' ? 'User' : 'Agent'}: ${h.content}`).join('\n') +
+      '\n=== END HISTORY ===\n'
+    : '';
+
+  const prompt = `You are a smart system agent running directly on the user's macOS computer. You have real-time access to this machine's data.
+
+${sysBlock}
+${histBlock}
+RULES — follow these exactly:
+1. When asked about system info (storage, CPU, RAM, processes, uptime, etc.) — USE the live data above. It is real. Answer directly with the numbers.
+2. When asked to DO something (create folder, install package, write file, run a script, kill a process) — reply with a brief explanation followed by the shell command inside a \`\`\`bash code block. The command will be automatically executed on the machine.
+3. NEVER say "I cannot access your system" — you can. The data is right above.
+4. NEVER ask "which OS are you on?" — it is macOS.
+5. Keep answers short and direct.
+
+User: ${message}`;
+
+  try {
+    console.log(`[agent-chat] model=${model} msg="${message.slice(0,60)}"`);
+    const aiResponse = await adapter.sendMessage(prompt);
+
+    // Extract and run any bash command the AI generated
+    const extractedCmd = system.extractBashCommand(aiResponse);
+    let execution = null;
+    if (extractedCmd) {
+      console.log(`[agent-chat] exec: ${extractedCmd.slice(0, 80)}`);
+      execution = await system.runCommand(extractedCmd, cwd || status?.homedir);
+    }
+
+    res.json({ aiResponse, extractedCmd, execution });
+  } catch (e) {
+    console.error('[agent-chat] error:', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
 // Serve UI after all API routes
 app.use(express.static(path.join(__dirname, '..', 'public')));
 

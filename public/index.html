@@ -384,20 +384,105 @@
       color: var(--yellow) !important;
     }
     .agent-tab-btn.active { background: var(--yellow) !important; color: #000 !important; }
-    .cwd-bar {
-      display: flex; align-items: center; gap: 8px; margin-bottom: 10px;
-    }
-    .cwd-bar label { color: var(--text-muted); font-size: 12px; white-space: nowrap; }
-    .cwd-bar input {
-      flex: 1; background: var(--surface2); border: 1px solid var(--border);
-      border-radius: 6px; padding: 5px 10px; color: var(--text); font-size: 12px;
-      font-family: monospace;
-    }
-    .cwd-bar input:focus { outline: none; border-color: var(--accent); }
     .model-select {
       background: var(--surface2); border: 1px solid var(--border);
-      border-radius: 6px; padding: 5px 10px; color: var(--text); font-size: 12px;
+      border-radius: 6px; padding: 4px 10px; color: var(--text); font-size: 12px;
     }
+
+    /* Agent top bar */
+    #agent-topbar {
+      display: flex; align-items: center; justify-content: space-between;
+      flex-wrap: wrap; gap: 8px;
+      padding: 10px 16px; background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    #agent-stats-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .astat {
+      font-size: 12px; font-family: monospace;
+      background: var(--surface2); border: 1px solid var(--border);
+      border-radius: 6px; padding: 3px 10px; color: var(--text-muted);
+    }
+    .astat .v { color: var(--green); font-weight: 600; }
+
+    /* Agent conversational chat */
+    #agent-chat {
+      flex: 1; overflow-y: auto; padding: 16px;
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    #agent-empty {
+      flex: 1; display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      color: var(--text-muted); padding: 20px;
+    }
+    .suggestion-btn {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 8px; padding: 8px 14px; color: var(--text);
+      font-size: 13px; cursor: pointer; text-align: left; width: 100%;
+    }
+    .suggestion-btn:hover { border-color: var(--yellow); color: var(--yellow); }
+
+    /* Agent messages */
+    .agent-msg { display: flex; flex-direction: column; gap: 4px; }
+    .agent-msg.user { align-items: flex-end; }
+    .agent-msg.bot  { align-items: flex-start; }
+    .agent-bubble {
+      max-width: 85%; border-radius: 12px; padding: 10px 14px;
+      font-size: 14px; line-height: 1.6; white-space: pre-wrap; word-break: break-word;
+    }
+    .agent-msg.user .agent-bubble {
+      background: var(--user-bg); color: var(--text); border-bottom-right-radius: 4px;
+    }
+    .agent-msg.bot .agent-bubble {
+      background: var(--surface); border: 1px solid var(--border);
+      color: var(--text); border-bottom-left-radius: 4px;
+    }
+    .agent-msg .msg-label {
+      font-size: 11px; color: var(--text-muted); padding: 0 4px;
+    }
+    .agent-cmd-block {
+      background: var(--bg); border: 1px solid rgba(232,184,75,.4);
+      border-left: 3px solid var(--yellow); border-radius: 6px;
+      padding: 8px 12px; margin: 6px 0; font-family: monospace;
+      font-size: 12px; color: var(--yellow); white-space: pre-wrap;
+    }
+    .agent-output-block {
+      background: var(--bg); border: 1px solid var(--border);
+      border-radius: 6px; padding: 8px 12px; margin: 4px 0;
+      font-family: monospace; font-size: 12px; white-space: pre-wrap;
+      max-height: 240px; overflow-y: auto;
+    }
+    .agent-output-block.ok   { color: var(--green); }
+    .agent-output-block.err  { color: var(--red); }
+    .agent-output-meta { font-size: 11px; color: var(--text-muted); margin: 2px 4px; }
+
+    /* Agent input bar */
+    .agent-input-bar {
+      display: flex; gap: 8px; padding: 12px 16px;
+      background: var(--surface); border-top: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    #agent-input {
+      flex: 1; background: var(--surface2); border: 1px solid var(--border);
+      border-radius: 10px; padding: 10px 14px; color: var(--text);
+      font-size: 14px; resize: none; font-family: inherit; min-height: 42px;
+      max-height: 160px;
+    }
+    #agent-input:focus { outline: none; border-color: var(--yellow); }
+    #agent-send {
+      background: var(--yellow); color: #000; border: none;
+      border-radius: 10px; padding: 0 20px; font-weight: 600;
+      font-size: 14px; cursor: pointer; flex-shrink: 0;
+    }
+    #agent-send:disabled { opacity: 0.4; cursor: default; }
+    #agent-send:not(:disabled):hover { background: #d4a832; }
+    .agent-typing { display: flex; gap: 4px; align-items: center; padding: 4px; }
+    .agent-typing span {
+      width: 6px; height: 6px; border-radius: 50%; background: var(--yellow);
+      animation: bounce 1.2s infinite;
+    }
+    .agent-typing span:nth-child(2) { animation-delay: 0.2s; }
+    .agent-typing span:nth-child(3) { animation-delay: 0.4s; }
   </style>
 </head>
 <body>
@@ -440,68 +525,79 @@
 <!-- ── Agent Panel ──────────────────────────────────────────────────────── -->
 <div id="agent-panel">
 
-  <!-- Toolbar -->
-  <div class="agent-section" style="padding:10px 14px;">
-    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-      <span style="font-weight:600;font-size:14px;">System Agent</span>
-      <label style="font-size:12px;color:var(--text-muted);">AI Model:</label>
+  <!-- Top bar: stats + controls -->
+  <div id="agent-topbar">
+    <div id="agent-stats-row">
+      <span class="astat" id="as-cpu">CPU –</span>
+      <span class="astat" id="as-ram">RAM –</span>
+      <span class="astat" id="as-disk">Disk –</span>
+      <span class="astat" id="as-up">Up –</span>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+      <label style="font-size:11px;color:var(--text-muted);">Model:</label>
       <select id="agent-model" class="model-select"></select>
-      <label style="font-size:12px;color:var(--text-muted);">Working Dir:</label>
-      <input id="agent-cwd" type="text" style="font-family:monospace;font-size:12px;background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:4px 10px;color:var(--text);width:220px;" placeholder="/Users/..." />
+      <label style="font-size:11px;color:var(--text-muted);">Dir:</label>
+      <input id="agent-cwd" type="text" style="font-family:monospace;font-size:11px;background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:3px 8px;color:var(--text);width:180px;" placeholder="/Users/rahul" />
+      <button class="btn" onclick="toggleTools()" style="font-size:11px;padding:3px 10px;">⚙ Tools</button>
     </div>
   </div>
 
-  <!-- System Status -->
-  <div class="agent-section">
-    <h3>System Status <button class="btn" onclick="loadAgentStatus()" style="font-size:11px;padding:2px 8px;margin-left:8px;">Refresh</button></h3>
-    <div class="stat-row" id="stat-row">
-      <div class="stat-pill"><span class="lbl">Loading…</span></div>
+  <!-- Expandable tools section -->
+  <div id="agent-tools" style="display:none;padding:12px 16px;background:var(--surface);border-bottom:1px solid var(--border);">
+    <div style="display:flex;gap:16px;flex-wrap:wrap;">
+      <!-- Direct shell -->
+      <div style="flex:1;min-width:200px;">
+        <div style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:6px;">Direct Shell</div>
+        <div class="agent-row">
+          <textarea id="agent-cmd" rows="2" placeholder="ls -la ~/Desktop"></textarea>
+          <button class="btn" onclick="runDirectCmd()" id="agent-cmd-btn">Run</button>
+        </div>
+      </div>
+      <!-- Process manager -->
+      <div style="flex:1;min-width:200px;">
+        <div style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:6px;">
+          Process Manager
+          <button class="btn" onclick="loadProcesses()" style="font-size:10px;padding:1px 6px;margin-left:6px;">Load</button>
+        </div>
+        <div style="display:flex;gap:6px;margin-bottom:6px;">
+          <input id="proc-filter" type="text" placeholder="Filter…" oninput="filterProcs(this.value)"
+            style="flex:1;background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:4px 8px;color:var(--text);font-size:12px;" />
+          <input id="kill-pid" type="number" placeholder="PID"
+            style="width:70px;background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:4px 8px;color:var(--text);font-size:12px;" />
+          <button class="btn" style="border-color:var(--red);color:var(--red);font-size:12px;"
+            onclick="killPid(document.getElementById('kill-pid').value)">Kill</button>
+        </div>
+        <div style="max-height:160px;overflow-y:auto;border:1px solid var(--border);border-radius:6px;">
+          <table class="proc-table">
+            <thead><tr><th>PID</th><th>CPU%</th><th>MEM%</th><th>Command</th><th></th></tr></thead>
+            <tbody id="proc-tbody"><tr><td colspan="5" style="color:var(--text-muted);padding:8px;">Click Load</td></tr></tbody>
+          </table>
+        </div>
+      </div>
     </div>
-    <div id="stat-bars" style="margin-top:10px;display:flex;flex-direction:column;gap:6px;"></div>
   </div>
 
-  <!-- AI Agent: Natural Language -->
-  <div class="agent-section">
-    <h3>AI Agent — Natural Language Instruction</h3>
-    <div class="agent-row">
-      <textarea id="agent-nl" rows="2" placeholder="e.g. Create a folder called myproject on the Desktop and initialize a git repo inside it"></textarea>
-      <button class="btn primary" onclick="runAgentNL()" id="agent-nl-btn">Run with AI</button>
+  <!-- Conversational chat area -->
+  <div id="agent-chat">
+    <div id="agent-empty">
+      <div style="font-size:36px;margin-bottom:12px;">🤖</div>
+      <div style="font-weight:600;font-size:16px;margin-bottom:8px;">System Agent</div>
+      <div style="color:var(--text-muted);font-size:13px;max-width:380px;text-align:center;line-height:1.6;">
+        I have live access to your system. Ask me anything about it, or tell me to do something.
+      </div>
+      <div style="margin-top:16px;display:flex;flex-direction:column;gap:8px;width:100%;max-width:380px;">
+        <button class="suggestion-btn" onclick="agentSuggest('How much storage do I have free?')">How much storage do I have free?</button>
+        <button class="suggestion-btn" onclick="agentSuggest('Show me the top 5 processes using the most CPU')">Show me top 5 processes by CPU</button>
+        <button class="suggestion-btn" onclick="agentSuggest('Create a new folder called my-project in my home directory')">Create folder my-project in home</button>
+        <button class="suggestion-btn" onclick="agentSuggest('What is my system uptime and RAM usage?')">What is my system uptime and RAM?</button>
+      </div>
     </div>
   </div>
 
-  <!-- Direct Shell Command -->
-  <div class="agent-section">
-    <h3>Direct Shell Command</h3>
-    <div class="agent-row">
-      <textarea id="agent-cmd" rows="2" placeholder="e.g. ls -la | grep .js"></textarea>
-      <button class="btn" onclick="runDirectCmd()" id="agent-cmd-btn">Execute</button>
-    </div>
-  </div>
-
-  <!-- Output -->
-  <div class="agent-section">
-    <h3>Output <button class="btn" onclick="document.getElementById('agent-output').innerHTML=''" style="font-size:11px;padding:2px 8px;margin-left:8px;">Clear</button></h3>
-    <div id="agent-output"><span class="out-meta">Output will appear here…</span></div>
-  </div>
-
-  <!-- Process Manager -->
-  <div class="agent-section">
-    <h3>Process Manager (top 50 by CPU) <button class="btn" onclick="loadProcesses()" style="font-size:11px;padding:2px 8px;margin-left:8px;">Refresh</button></h3>
-    <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;">
-      <input id="proc-filter" type="text" placeholder="Filter by name…"
-        style="flex:1;background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:5px 10px;color:var(--text);font-size:12px;"
-        oninput="filterProcs(this.value)" />
-      <input id="kill-pid" type="number" placeholder="PID"
-        style="width:90px;background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:5px 10px;color:var(--text);font-size:12px;" />
-      <button class="btn" style="border-color:var(--red);color:var(--red);"
-        onclick="killPid(document.getElementById('kill-pid').value)">Kill PID</button>
-    </div>
-    <div id="proc-table-wrap" style="overflow-x:auto;max-height:300px;overflow-y:auto;">
-      <table class="proc-table" id="proc-table">
-        <thead><tr><th>PID</th><th>CPU%</th><th>MEM%</th><th>User</th><th>Command</th><th></th></tr></thead>
-        <tbody id="proc-tbody"><tr><td colspan="6" style="color:var(--text-muted);padding:12px 8px;">Click Refresh to load processes</td></tr></tbody>
-      </table>
-    </div>
+  <!-- Input bar -->
+  <div class="agent-input-bar">
+    <textarea id="agent-input" rows="1" placeholder="Ask anything or give a command… (Enter to send)"></textarea>
+    <button id="agent-send" onclick="sendAgentMsg()">Send</button>
   </div>
 
 </div>
@@ -813,13 +909,12 @@
   });
   sendBtn.addEventListener('click', send);
 
+  // ── Agent state ───────────────────────────────────────────────────────────
+  let agentHistory = [];
+  let agentBusy = false;
+
   // ── Agent helpers ─────────────────────────────────────────────────────────
 
-  function fmtBytes(b) {
-    if (b >= 1e9) return (b / 1e9).toFixed(1) + ' GB';
-    if (b >= 1e6) return (b / 1e6).toFixed(0) + ' MB';
-    return (b / 1e3).toFixed(0) + ' KB';
-  }
   function fmtUptime(s) {
     const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
     return `${d}d ${h}h ${m}m`;
@@ -841,43 +936,135 @@
   }
 
   async function loadAgentStatus() {
-    const row  = document.getElementById('stat-row');
-    const bars = document.getElementById('stat-bars');
     try {
       const r = await fetch('/api/system/status');
       const s = await r.json();
-
-      // Set CWD default
       const cwdEl = document.getElementById('agent-cwd');
       if (!cwdEl.value) cwdEl.value = s.homedir;
+      document.getElementById('as-cpu').innerHTML  = `CPU <span class="v">${s.cpu.percent}%</span>`;
+      document.getElementById('as-ram').innerHTML  = `RAM <span class="v">${(s.memory.used/1e9).toFixed(1)}/${(s.memory.total/1e9).toFixed(1)} GB</span>`;
+      document.getElementById('as-disk').innerHTML = `Disk <span class="v">${(s.disk.used/1e9).toFixed(1)}/${(s.disk.total/1e9).toFixed(1)} GB</span>`;
+      document.getElementById('as-up').innerHTML   = `Up <span class="v">${fmtUptime(s.uptime)}</span>`;
+      return s;
+    } catch { return null; }
+  }
 
-      row.innerHTML = `
-        <div class="stat-pill"><span class="lbl">Host</span><span class="val">${s.hostname}</span></div>
-        <div class="stat-pill"><span class="lbl">OS</span><span class="val">${s.platform} ${s.arch}</span></div>
-        <div class="stat-pill"><span class="lbl">Uptime</span><span class="val">${fmtUptime(s.uptime)}</span></div>
-        <div class="stat-pill"><span class="lbl">Cores</span><span class="val">${s.cpu.cores}</span></div>
-        <div class="stat-pill"><span class="lbl">Load</span><span class="val">${s.loadavg.map(n=>n.toFixed(1)).join(' / ')}</span></div>
-      `;
-      bars.innerHTML = `
-        <div class="bar-row">
-          <span style="font-size:12px;min-width:80px;color:var(--text-muted)">CPU ${s.cpu.percent}%</span>
-          <div class="bar-track"><div class="bar-fill" style="width:${s.cpu.percent}%;background:${barColor(s.cpu.percent)}"></div></div>
-          <span class="bar-label">${s.cpu.percent}%</span>
-        </div>
-        <div class="bar-row">
-          <span style="font-size:12px;min-width:80px;color:var(--text-muted)">RAM</span>
-          <div class="bar-track"><div class="bar-fill" style="width:${s.memory.usedPercent}%;background:${barColor(s.memory.usedPercent)}"></div></div>
-          <span class="bar-label">${s.memory.usedPercent}%</span>
-        </div>
-        <div style="font-size:11px;color:var(--text-muted);margin-left:84px;">
-          ${fmtBytes(s.memory.used)} used / ${fmtBytes(s.memory.total)} total
-          &nbsp;·&nbsp;
-          Disk: ${s.disk ? fmtBytes(s.disk.used)+' / '+fmtBytes(s.disk.total)+' ('+s.disk.usedPercent+'%)' : 'N/A'}
-        </div>
-      `;
-    } catch (e) {
-      row.innerHTML = `<span style="color:var(--red)">Failed: ${e.message}</span>`;
+  function toggleTools() {
+    const tools = document.getElementById('agent-tools');
+    const visible = tools.style.display !== 'none';
+    tools.style.display = visible ? 'none' : 'block';
+    if (!visible) loadProcesses();
+  }
+
+  // ── Conversational agent ──────────────────────────────────────────────────
+
+  function agentSuggest(text) {
+    const input = document.getElementById('agent-input');
+    input.value = text;
+    input.focus();
+    sendAgentMsg();
+  }
+
+  function appendAgentMsg(role, content, cmd, execution) {
+    const agentChat = document.getElementById('agent-chat');
+    const agentEmpty = document.getElementById('agent-empty');
+    if (agentEmpty) agentEmpty.style.display = 'none';
+
+    const wrap = document.createElement('div');
+    wrap.className = `agent-msg ${role}`;
+
+    const bubble = document.createElement('div');
+    bubble.className = 'agent-bubble';
+    bubble.textContent = content;
+    wrap.appendChild(bubble);
+
+    if (cmd) {
+      const cmdBlock = document.createElement('div');
+      cmdBlock.className = 'agent-cmd-block';
+      cmdBlock.textContent = '$ ' + cmd;
+      wrap.appendChild(cmdBlock);
     }
+
+    if (execution) {
+      const outBlock = document.createElement('div');
+      outBlock.className = 'agent-output-block';
+      if (execution.stdout) {
+        const out = document.createElement('pre');
+        out.style.color = 'var(--green)';
+        out.textContent = execution.stdout.trim();
+        outBlock.appendChild(out);
+      }
+      if (execution.stderr) {
+        const err = document.createElement('pre');
+        err.style.color = 'var(--red)';
+        err.textContent = execution.stderr.trim();
+        outBlock.appendChild(err);
+      }
+      const exitNote = document.createElement('div');
+      exitNote.style.cssText = 'font-size:10px;color:var(--text-muted);margin-top:4px;';
+      exitNote.textContent = `exit ${execution.code ?? 0}${execution.timedOut ? ' (timed out)' : ''}`;
+      outBlock.appendChild(exitNote);
+      wrap.appendChild(outBlock);
+    }
+
+    agentChat.appendChild(wrap);
+    agentChat.scrollTop = agentChat.scrollHeight;
+  }
+
+  function showAgentTyping() {
+    const agentChat = document.getElementById('agent-chat');
+    const wrap = document.createElement('div');
+    wrap.className = 'agent-msg ai'; wrap.id = 'agent-typing-wrap';
+    const bubble = document.createElement('div');
+    bubble.className = 'agent-bubble agent-typing';
+    bubble.innerHTML = '<span></span><span></span><span></span>';
+    wrap.appendChild(bubble);
+    agentChat.appendChild(wrap);
+    agentChat.scrollTop = agentChat.scrollHeight;
+  }
+  function hideAgentTyping() { document.getElementById('agent-typing-wrap')?.remove(); }
+
+  async function sendAgentMsg() {
+    const input = document.getElementById('agent-input');
+    const message = input.value.trim();
+    const model = document.getElementById('agent-model').value;
+    const cwd = document.getElementById('agent-cwd').value.trim();
+    if (!message || agentBusy) return;
+
+    agentBusy = true;
+    const agentSendBtn = document.getElementById('agent-send');
+    agentSendBtn.disabled = true; agentSendBtn.textContent = '…';
+    input.value = ''; input.style.height = 'auto';
+
+    appendAgentMsg('user', message);
+    showAgentTyping();
+
+    try {
+      const r = await fetch('/api/agent/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message, model, history: agentHistory, cwd: cwd || undefined }),
+      });
+      const d = await r.json();
+      hideAgentTyping();
+
+      if (d.error) {
+        appendAgentMsg('ai', 'Error: ' + d.error);
+      } else {
+        appendAgentMsg('ai', d.aiResponse, d.extractedCmd, d.execution);
+        agentHistory.push({ role: 'user', content: message });
+        agentHistory.push({ role: 'agent', content: d.aiResponse });
+        if (agentHistory.length > 20) agentHistory = agentHistory.slice(-20);
+      }
+    } catch (e) {
+      hideAgentTyping();
+      appendAgentMsg('ai', 'Network error: ' + e.message);
+    }
+
+    agentBusy = false;
+    agentSendBtn.disabled = false; agentSendBtn.textContent = 'Send';
+    input.focus();
+    loadAgentStatus();
   }
 
   // ── Process manager ───────────────────────────────────────────────────────
@@ -886,13 +1073,13 @@
 
   async function loadProcesses() {
     const tbody = document.getElementById('proc-tbody');
-    tbody.innerHTML = '<tr><td colspan="6" style="color:var(--text-muted);padding:8px">Loading…</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="5" style="color:var(--text-muted);padding:8px">Loading…</td></tr>';
     try {
       const r = await fetch('/api/system/processes');
       _procs = await r.json();
       renderProcs(_procs);
     } catch (e) {
-      tbody.innerHTML = `<tr><td colspan="6" style="color:var(--red)">${e.message}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="5" style="color:var(--red)">${e.message}</td></tr>`;
     }
   }
 
@@ -903,7 +1090,6 @@
         <td>${p.pid}</td>
         <td style="color:${barColor(p.cpu)}">${p.cpu.toFixed(1)}</td>
         <td>${p.mem.toFixed(1)}</td>
-        <td style="color:var(--text-muted)">${p.user}</td>
         <td style="color:var(--text)">${p.command}</td>
         <td><button class="kill-btn" onclick="killPid(${p.pid})">Kill</button></td>
       </tr>`).join('');
@@ -923,9 +1109,9 @@
         body: JSON.stringify({ pid }),
       });
       const d = await r.json();
-      appendAgentOutput(d.error ? `\nERROR: ${d.error}` : `\nKilled PID ${pid}`, d.error ? 'err' : 'ok');
+      appendAgentMsg('ai', d.error ? `Error killing PID ${pid}: ${d.error}` : `Killed PID ${pid}.`);
       if (!d.error) setTimeout(loadProcesses, 800);
-    } catch (e) { appendAgentOutput(`\nERROR: ${e.message}`, 'err'); }
+    } catch (e) { appendAgentMsg('ai', 'Error: ' + e.message); }
   }
 
   // ── Direct command execution ───────────────────────────────────────────────
@@ -937,77 +1123,29 @@
     const btn = document.getElementById('agent-cmd-btn');
     btn.disabled = true; btn.textContent = 'Running…';
 
-    appendAgentOutput(`\n$ ${cmd}\n`, 'cmd');
     try {
       const r = await fetch('/api/system/exec', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ cmd, cwd: cwd || undefined }),
       });
       const d = await r.json();
-      if (d.stdout) appendAgentOutput(d.stdout, 'ok');
-      if (d.stderr) appendAgentOutput(d.stderr, 'err');
-      if (!d.stdout && !d.stderr) appendAgentOutput('(no output)', 'meta');
-      appendAgentOutput(`exit ${d.code ?? 0}${d.timedOut ? ' (timed out)' : ''}`, 'meta');
-    } catch (e) { appendAgentOutput(`ERROR: ${e.message}`, 'err'); }
+      appendAgentMsg('ai', 'Shell output:', cmd, d);
+    } catch (e) { appendAgentMsg('ai', 'Error: ' + e.message); }
 
-    btn.disabled = false; btn.textContent = 'Execute';
+    btn.disabled = false; btn.textContent = 'Run';
   }
 
-  // ── AI Agent natural language ─────────────────────────────────────────────
-
-  async function runAgentNL() {
-    const instruction = document.getElementById('agent-nl').value.trim();
-    const model = document.getElementById('agent-model').value;
-    const cwd   = document.getElementById('agent-cwd').value.trim();
-    if (!instruction) return;
-
-    const btn = document.getElementById('agent-nl-btn');
-    btn.disabled = true; btn.textContent = 'Thinking…';
-
-    appendAgentOutput(`\n▶ ${instruction}\n`, 'cmd');
-
-    try {
-      const r = await fetch('/api/agent/run', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ instruction, model, cwd: cwd || undefined }),
-      });
-      const d = await r.json();
-      if (d.error) { appendAgentOutput('ERROR: ' + d.error, 'err'); return; }
-
-      appendAgentOutput('\nAI: ' + d.aiResponse + '\n', 'ai');
-
-      if (d.extractedCmd) {
-        appendAgentOutput('$ ' + d.extractedCmd, 'cmd');
-        if (d.execution) {
-          if (d.execution.stdout) appendAgentOutput('\n' + d.execution.stdout, 'ok');
-          if (d.execution.stderr) appendAgentOutput(d.execution.stderr, 'err');
-          if (!d.execution.stdout && !d.execution.stderr) appendAgentOutput('\n(no output)', 'meta');
-          appendAgentOutput(`exit ${d.execution.code ?? 0}${d.execution.timedOut ? ' (timed out)' : ''}`, 'meta');
-        }
-      } else {
-        appendAgentOutput('\n(no executable command found in AI response)', 'meta');
-      }
-    } catch (e) { appendAgentOutput('ERROR: ' + e.message, 'err'); }
-
-    btn.disabled = false; btn.textContent = 'Run with AI';
-  }
-
-  function appendAgentOutput(text, type = 'ok') {
-    const out = document.getElementById('agent-output');
-    if (out.querySelector('.out-meta')?.textContent === 'Output will appear here…') out.innerHTML = '';
-    const span = document.createElement('span');
-    span.className = `out-${type}`;
-    span.textContent = text;
-    out.appendChild(span);
-    out.scrollTop = out.scrollHeight;
-  }
-
-  // ── Enter key support for agent inputs ───────────────────────────────────
+  // ── Agent input auto-resize + Enter to send ───────────────────────────────
+  const agentInputEl = document.getElementById('agent-input');
+  agentInputEl.addEventListener('input', () => {
+    agentInputEl.style.height = 'auto';
+    agentInputEl.style.height = Math.min(agentInputEl.scrollHeight, 160) + 'px';
+  });
+  agentInputEl.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendAgentMsg(); }
+  });
   document.getElementById('agent-cmd').addEventListener('keydown', e => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); runDirectCmd(); }
-  });
-  document.getElementById('agent-nl').addEventListener('keydown', e => {
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); runAgentNL(); }
   });
 
   loadModels();

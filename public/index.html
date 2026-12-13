@@ -1066,27 +1066,40 @@
       return block;
     }
 
-    function addOutputBlock(stdout, stderr, code, timedOut) {
+    function addOutputBlock(stdout, stderr, code, timedOut, cmd) {
       const cmdBlock = cmdQueue.shift();
       if (cmdBlock) cmdBlock.querySelector('span')?.remove();
-      if (!stdout?.trim() && !stderr?.trim()) return;
-      const outBlock = document.createElement('div');
-      outBlock.className = 'agent-output-block';
-      if (stdout?.trim()) {
-        const pre = document.createElement('pre');
-        pre.style.color = 'var(--green)'; pre.textContent = stdout.trim();
-        outBlock.appendChild(pre);
+
+      if (stdout?.trim() || stderr?.trim()) {
+        const outBlock = document.createElement('div');
+        outBlock.className = 'agent-output-block';
+        if (stdout?.trim()) {
+          const pre = document.createElement('pre');
+          pre.style.color = 'var(--green)'; pre.textContent = stdout.trim();
+          outBlock.appendChild(pre);
+        }
+        if (stderr?.trim()) {
+          const pre = document.createElement('pre');
+          pre.style.color = 'var(--red)'; pre.textContent = stderr.trim();
+          outBlock.appendChild(pre);
+        }
+        const note = document.createElement('div');
+        note.style.cssText = 'font-size:10px;color:var(--text-muted);margin-top:4px;';
+        note.textContent = `exit ${code ?? 0}${timedOut ? ' (timed out)' : ''}`;
+        outBlock.appendChild(note);
+        aiWrap.appendChild(outBlock);
       }
-      if (stderr?.trim()) {
-        const pre = document.createElement('pre');
-        pre.style.color = 'var(--red)'; pre.textContent = stderr.trim();
-        outBlock.appendChild(pre);
+
+      // Show screenshot if the command was screencapture
+      if (cmd && cmd.includes('screencapture') && code === 0) {
+        const img = document.createElement('img');
+        img.src = '/api/screenshot?' + Date.now();
+        img.style.cssText = 'max-width:100%;border-radius:8px;margin-top:8px;border:1px solid var(--border);display:block;';
+        img.alt = 'Screenshot';
+        img.onerror = () => img.remove();
+        aiWrap.appendChild(img);
       }
-      const note = document.createElement('div');
-      note.style.cssText = 'font-size:10px;color:var(--text-muted);margin-top:4px;';
-      note.textContent = `exit ${code ?? 0}${timedOut ? ' (timed out)' : ''}`;
-      outBlock.appendChild(note);
-      aiWrap.appendChild(outBlock);
+
       agentChat.scrollTop = agentChat.scrollHeight;
     }
 
@@ -1152,11 +1165,17 @@
             } else if (ev.type === 'cmd') {
               addCmdBlock(ev.cmd);
             } else if (ev.type === 'output') {
-              addOutputBlock(ev.stdout, ev.stderr, ev.code, ev.timedOut);
+              addOutputBlock(ev.stdout, ev.stderr, ev.code, ev.timedOut, ev.cmd);
+            } else if (ev.type === 'retry') {
+              const note = document.createElement('div');
+              note.style.cssText = 'font-size:11px;color:var(--yellow);padding:4px 0;border-top:1px dashed var(--border);margin:6px 0;';
+              note.textContent = `↻ AI refused (attempt ${ev.attempt}) — injecting file context and retrying…`;
+              aiWrap.appendChild(note);
+              agentChat.scrollTop = agentChat.scrollHeight;
             } else if (ev.type === 'max_iterations') {
               const note = document.createElement('div');
               note.style.cssText = 'font-size:11px;color:var(--yellow);padding:4px 0;margin-top:4px;';
-              note.textContent = '⚠ Reached max steps (8). Task may need more work.';
+              note.textContent = '⚠ Reached max steps (10). Task may need more work.';
               aiWrap.appendChild(note);
               agentChat.scrollTop = agentChat.scrollHeight;
             } else if (ev.type === 'done') {

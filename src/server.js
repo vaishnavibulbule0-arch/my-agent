@@ -239,25 +239,27 @@ function buildAgentPrompt(message, status, procs, history, cwd) {
 ${sysBlock}
 ${histBlock}
 ━━━ TOOLS ━━━
-• Any bash/zsh command, pipes, scripts, background jobs
-• Write files:  tee /path/file << 'EOF' ... EOF   OR   cat > file << 'EOF' ... EOF
-• Edit files:   sed -i 's/old/new/g' file  OR  python3 -c "open(...).write(...)"
-• Read files:   cat /path/file
-• Search:       grep -r "pattern" .   OR   find . -name "*.js"
-• Run code:     python3 script.py  |  node index.js  |  swift file.swift
-• Packages:     npm install  |  pip install  |  brew install  |  cargo add
-• Git:          git status/diff/add/commit/push/clone
+• Shell:       any bash/zsh, pipes, scripts, background jobs
+• Write file:  cat > /path/file << 'HEREDOC'\n...content...\nHEREDOC
+• Edit file:   sed -i '' 's/old/new/g' /path/file
+• Read file:   cat /path/file
+• Search:      grep -r "pattern" .  |  find . -name "*.js"
+• Run code:    python3 s.py  |  node index.js  |  swift f.swift
+• Packages:    npm install  |  pip install  |  brew install
+• Git:         git status/diff/add/commit/push/clone
+• Screenshot:  screencapture -x /tmp/agent_screenshot.png && echo done
+• Open URL:    open "http://..." OR  open /path/to/file
+• Browser:     open -a "Google Chrome" /path/file
 
-━━━ RULES (FOLLOW EXACTLY) ━━━
-1. This is a LIVE AGENTIC LOOP. Your bash blocks run IMMEDIATELY on the machine.
-2. You will receive the output of each command and can keep going.
-3. NEVER say "I cannot access your system" — you have full access.
-4. NEVER tell the user to run commands manually.
-5. NEVER output a file tree or directory structure inside a bash block — it is not a command.
-6. NEVER say "paste output here" — you get it automatically.
-7. For multi-step tasks: do ONE logical step per response, see the output, continue.
-8. To write a file use a heredoc in a bash block — it will be created on disk.
-9. macOS only. Sudo available.
+━━━ RULES (NON-NEGOTIABLE) ━━━
+1. LIVE AGENTIC LOOP — bash blocks execute INSTANTLY on the real machine.
+2. You SEE command output automatically — NEVER say "paste output here".
+3. NEVER say "I cannot access the system / terminal / filesystem" — you can.
+4. NEVER output file trees (├──, └──) inside bash blocks — not a command.
+5. To WRITE A FILE: always use heredoc in a bash block. It WILL be created.
+6. To EDIT A FILE: cat the file first, then write the full updated content.
+7. Each response = one logical step. Do it, see output, continue next step.
+8. macOS only. sudo available. Keep going until task is 100% complete.
 
 User: ${message}`;
 }
@@ -329,6 +331,50 @@ app.post('/api/agent/chat', async (req, res) => {
   }
 });
 
+// ── Helpers for the ReAct loop ────────────────────────────────────────────────
+
+function aiIsRefusing(text) {
+  const t = text.toLowerCase();
+  const noBlocks = !text.includes('```');
+  return noBlocks && (
+    t.includes("don't have") || t.includes("cannot") || t.includes("can't") ||
+    t.includes("no active") || t.includes("no live") || t.includes("no connection") ||
+    t.includes("not connected") || t.includes("not able") || t.includes("unable to") ||
+    t.includes("truthfully claim") || t.includes("can't directly") ||
+    t.includes("no shell") || t.includes("no terminal") || t.includes("no access")
+  );
+}
+
+async function readRelevantFiles(message, workdir, homedir) {
+  const ph = homedir || require('os').homedir();
+  const files = [];
+
+  // Extract explicit file paths or names from the message
+  const pathMatches = (message.match(/(?:\/[\w./~-]+)|(?:~\/[\w./~-]+)|(?:[\w-]+\.(?:html|js|css|py|ts|jsx|tsx|json|md|txt|sh))/gi) || []);
+  for (const raw of pathMatches.slice(0, 3)) {
+    const p = raw.trim().replace(/^~/, ph);
+    const full = p.startsWith('/') ? p : require('path').join(workdir, p);
+    try {
+      const content = await require('fs').promises.readFile(full, 'utf8');
+      files.push({ path: full, content: content.slice(0, 5000) });
+    } catch {}
+  }
+
+  // Fallback: guess main file from workdir
+  if (!files.length) {
+    for (const name of ['index.html', 'index.js', 'main.js', 'App.jsx', 'app.py', 'main.py']) {
+      try {
+        const full = require('path').join(workdir, name);
+        const content = await require('fs').promises.readFile(full, 'utf8');
+        files.push({ path: full, content: content.slice(0, 5000) });
+        break;
+      } catch {}
+    }
+  }
+
+  return files;
+}
+
 // ── Streaming agent — ReAct loop (observe → act → repeat until done) ─────────
 
 app.post('/api/agent/stream', async (req, res) => {
@@ -344,7 +390,8 @@ app.post('/api/agent/stream', async (req, res) => {
   res.flushHeaders();
 
   const ev = (data) => res.write(`data: ${JSON.stringify(data)}\n\n`);
-  const MAX_ITER = 8;
+  const MAX_ITER = 10;
+  const MAX_RETRIES = 3;
 
   try {
     const [status, procs] = await Promise.all([
@@ -352,13 +399,17 @@ app.post('/api/agent/stream', async (req, res) => {
       system.listProcesses().catch(() => []),
     ]);
 
-    let workdir = cwd || status?.homedir || require('os').homedir();
+    const homedir = status?.homedir || require('os').homedir();
+    let workdir = cwd || homedir;
     let iterPrompt = buildAgentPrompt(message, status, procs, history, cwd);
     let finalText = '';
+    let iter = 0;
+    let retries = 0;
 
-    for (let iter = 1; iter <= MAX_ITER; iter++) {
+    while (iter < MAX_ITER) {
+      iter++;
       ev({ type: 'thinking', iteration: iter });
-      console.log(`[agent-stream] iter=${iter} model=${model} cwd=${workdir}`);
+      console.log(`[agent-stream] iter=${iter} retries=${retries} model=${model} cwd=${workdir}`);
 
       const aiResponse = await adapter.sendMessage(iterPrompt);
       finalText = aiResponse;
@@ -366,25 +417,61 @@ app.post('/api/agent/stream', async (req, res) => {
 
       const commands = system.extractAllBashCommands(aiResponse);
 
-      // No commands → AI gave a final text answer; task complete
-      if (commands.length === 0) break;
+      if (commands.length === 0) {
+        // AI gave no commands — either done or refusing
+        if (aiIsRefusing(aiResponse) && retries < MAX_RETRIES) {
+          retries++;
+          iter--; // don't count refusal against limit
+          ev({ type: 'retry', attempt: retries, iteration: iter + 1 });
 
+          // Read relevant files to include in retry prompt
+          const files = await readRelevantFiles(message, workdir, homedir);
+          const fileCtx = files.map(f =>
+            `Current content of ${f.path}:\n\`\`\`\n${f.content}\n\`\`\``
+          ).join('\n\n');
+
+          iterPrompt = [
+            `ACTIVE TERMINAL SESSION. Shell outputs above prove access is live.`,
+            ``,
+            `Task: ${message}`,
+            `Working directory: ${workdir}`,
+            fileCtx ? `\n${fileCtx}` : ``,
+            ``,
+            `You MUST write a bash command. To create or overwrite a file use:`,
+            `\`\`\`bash`,
+            `cat > /full/path/to/file << 'HEREDOC'`,
+            `...complete file content with your changes applied...`,
+            `HEREDOC`,
+            `\`\`\``,
+            ``,
+            `Write ONLY the bash block. Zero disclaimers. Zero explanations.`,
+          ].filter(l => l !== undefined).join('\n');
+
+          continue;
+        }
+        // Genuinely done (no refusal) or max retries exhausted
+        break;
+      }
+
+      retries = 0; // reset on success
       const outputParts = [];
 
       for (const cmd of commands) {
         ev({ type: 'cmd', cmd, iteration: iter });
         console.log(`[agent-stream] exec: ${cmd.slice(0, 80)}`);
 
-        // Track CWD: append pwd marker after the command using newlines (safe with heredocs)
+        // Track CWD via newline-safe marker (compatible with heredocs)
         const tracked = `${cmd}\n_ec=$?\necho "__AGENTCWD__:$(pwd)"\nexit $_ec`;
-        const result = await system.runCommand(tracked, workdir, 20000, sudoPassword || undefined);
+        const result = await system.runCommand(tracked, workdir, 25000, sudoPassword || undefined);
 
-        // Extract updated CWD
+        // Parse and strip CWD marker
         const cwdMatch = result.stdout.match(/__AGENTCWD__:(.+)/);
         if (cwdMatch) {
           workdir = cwdMatch[1].trim();
           result.stdout = result.stdout.replace(/\n?__AGENTCWD__:.+$/, '').trimEnd();
         }
+        // Also strip CWD from stderr
+        result.stderr = (result.stderr || '').replace(/\n?__AGENTCWD__:.+$/, '').trimEnd();
 
         ev({ type: 'output', cmd, stdout: result.stdout, stderr: result.stderr, code: result.code, timedOut: result.timedOut, iteration: iter });
 
@@ -398,15 +485,15 @@ app.post('/api/agent/stream', async (req, res) => {
 
       if (iter >= MAX_ITER) { ev({ type: 'max_iterations' }); break; }
 
-      // Build next-iteration prompt — feed results back to AI
+      // Feed results back to AI for next step
       const summary = outputParts.join('\n\n');
-      const truncated = summary.length > 3000 ? '…(truncated)\n' + summary.slice(-3000) : summary;
+      const truncated = summary.length > 3000 ? '…\n' + summary.slice(-3000) : summary;
 
       iterPrompt =
         `Continuing task: "${message}"\nCurrent directory: ${workdir}\n\n` +
         `Step ${iter} results:\n${truncated}\n\n` +
-        `If the task is fully complete, respond with a summary only (no bash blocks).\n` +
-        `Otherwise output the next bash command(s) to continue.`;
+        `If the task is fully complete, respond with ONLY a plain text summary (no bash blocks).\n` +
+        `Otherwise write the next bash command(s) to continue.`;
     }
 
     ev({ type: 'done', aiText: finalText });
@@ -416,6 +503,13 @@ app.post('/api/agent/stream', async (req, res) => {
   }
 
   res.end();
+});
+
+// Serve the latest agent screenshot (from screencapture commands)
+app.get('/api/screenshot', (req, res) => {
+  res.sendFile('/tmp/agent_screenshot.png', { root: '/' }, err => {
+    if (err) res.status(404).json({ error: 'No screenshot yet' });
+  });
 });
 
 // Serve UI after all API routes

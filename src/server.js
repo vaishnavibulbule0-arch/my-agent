@@ -1,0 +1,168 @@
+require('dotenv').config();
+const express = require('express');
+const cors    = require('cors');
+const path    = require('path');
+const browser = require('./browser');
+
+const ChatGPTAdapter    = require('./adapters/chatgpt');
+const GeminiAdapter     = require('./adapters/gemini');
+const DuckDuckGoAdapter = require('./adapters/duckduckgo');
+
+const app = express();
+app.use(cors());
+app.use(express.json());
+
+const ADAPTERS = {
+  duckduckgo: new DuckDuckGoAdapter(),   // Browser — no login (SSE intercept via duck.ai)
+  chatgpt:    new ChatGPTAdapter(),       // Browser — anonymous mode, no login needed
+  gemini:     new GeminiAdapter(),        // Browser — login required
+};
+
+// Login URLs for the session drawer (only platforms that need login)
+const LOGIN_URLS = {
+  chatgpt: 'https://chatgpt.com',
+  gemini:  'https://gemini.google.com',
+};
+
+async function initAdapters() {
+  // Only launch Chrome if at least one adapter actually needs a browser
+  const needsBrowser = Object.values(ADAPTERS).some(a => a.requiresBrowser !== false);
+  if (needsBrowser) await browser.init();
+
+  for (const [name, adapter] of Object.entries(ADAPTERS)) {
+    try {
+      const context = adapter.requiresBrowser !== false
+        ? await browser.getContext(name)
+        : null;
+      await adapter.init(context);
+    } catch (err) {
+      console.error(`[Init] Failed to init ${name}:`, err.message);
+    }
+  }
+}
+
+// ── Routes ────────────────────────────────────────────────────────────────────
+
+app.get('/api/models', (req, res) => {
+  res.json({
+    models: Object.entries(ADAPTERS).map(([id, a]) => ({
+      id,
+      ready:          a.ready,
+      requiresLogin:  a.requiresBrowser !== false && !['duckduckgo', 'chatgpt'].includes(id),
+    })),
+  });
+});
+
+app.post('/api/chat', async (req, res) => {
+  const { model = 'duckduckgo', message } = req.body;
+
+  if (!message || typeof message !== 'string') {
+    return res.status(400).json({ error: 'message field is required' });
+  }
+
+  const adapter = ADAPTERS[model];
+  if (!adapter) {
+    return res.status(400).json({
+      error: `Unknown model "${model}". Available: ${Object.keys(ADAPTERS).join(', ')}`,
+    });
+  }
+
+  if (!adapter.ready) {
+    return res.status(503).json({
+      error: `"${model}" is not ready. ${adapter.requiresBrowser !== false ? 'Open Sessions panel and login.' : 'Server error — restart.'}`,
+    });
+  }
+
+  try {
+    console.log(`[${model}] >> ${message.slice(0, 100)}`);
+    const reply = await adapter.sendMessage(message);
+    console.log(`[${model}] << ${reply.slice(0, 100)}`);
+    res.json({ model, message, reply });
+  } catch (err) {
+    console.error(`[${model}] Error:`, err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /api/session/login — open visible browser for manual login
+app.post('/api/session/login', async (req, res) => {
+  const { model } = req.body;
+  if (!model || !ADAPTERS[model]) {
+    return res.status(400).json({ error: `Invalid model. Options: ${Object.keys(ADAPTERS).join(', ')}` });
+  }
+  if (ADAPTERS[model].requiresBrowser === false) {
+    return res.status(400).json({ error: `${model} uses a direct API — no login browser needed.` });
+  }
+
+  try {
+    await browser.startLoginBrowser(model, LOGIN_URLS[model] || 'https://google.com');
+    res.json({ ok: true, message: `Login browser opened for ${model}. Login, then click Save Session.` });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /api/session/save — save cookies from login browser, reload adapter
+app.post('/api/session/save', async (req, res) => {
+  const { model } = req.body;
+  if (!model || !ADAPTERS[model]) {
+    return res.status(400).json({ error: `Invalid model. Options: ${Object.keys(ADAPTERS).join(', ')}` });
+  }
+  if (ADAPTERS[model].requiresBrowser === false) {
+    return res.status(400).json({ error: `${model} needs no session — it uses a direct API.` });
+  }
+
+  const adapter = ADAPTERS[model];
+
+  try {
+    await browser.saveLoginSession(model, adapter.page);
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+
+  if (adapter.page && LOGIN_URLS[model]) {
+    await adapter.page.goto(LOGIN_URLS[model], { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+  }
+
+  const loggedIn = await adapter.isLoggedIn().catch(() => false);
+  adapter.ready = loggedIn;
+  res.json({ saved: true, ready: loggedIn });
+});
+
+app.get('/api/session/status', (req, res) => {
+  const status = {};
+  for (const [name, adapter] of Object.entries(ADAPTERS)) {
+    status[name] = { ready: adapter.ready, requiresBrowser: adapter.requiresBrowser !== false };
+  }
+  res.json(status);
+});
+
+// Serve UI after all API routes
+app.use(express.static(path.join(__dirname, '..', 'public')));
+
+// Global JSON error handler — prevents Express from returning HTML on crashes
+app.use((err, req, res, next) => {
+  console.error('[Server Error]', err.message);
+  res.status(500).json({ error: err.message || 'Internal server error' });
+});
+
+// ── Start ─────────────────────────────────────────────────────────────────────
+
+const PORT = process.env.PORT || 3000;
+
+initAdapters().then(() => {
+  app.listen(PORT, () => {
+    console.log(`\n AI Bridge running at http://localhost:${PORT}`);
+    console.log('  POST /api/chat           — send a message');
+    console.log('  GET  /api/models         — list platforms + status\n');
+  });
+}).catch(err => {
+  console.error('Fatal init error:', err);
+  process.exit(1);
+});
+
+process.on('SIGINT', async () => {
+  console.log('\nShutting down…');
+  await browser.close();
+  process.exit(0);
+});
